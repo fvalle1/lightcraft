@@ -70,5 +70,7 @@ pub use state::{Pace, PhotoState};
 // module as test code, so the `allow-*-in-tests` settings in clippy.toml apply to its helpers.
 #[cfg(test)]
 #[cfg(feature = "denoise")]
-mod gpu_tests;
 mod ane_tests;
+#[cfg(test)]
+#[cfg(feature = "denoise")]
+mod gpu_tests;
