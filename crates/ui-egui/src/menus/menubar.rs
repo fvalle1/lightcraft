@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::LightcraftApp;
 use crate::menus::MenuEntry;
-use crate::state::{RightPanel, ViewMode};
+use crate::state::{Dialog, RightPanel, ViewMode};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -268,6 +268,7 @@ const LAYOUT: &[(&str, &[&str])] = &[
             "---",
             "develop.auto",
             "develop.treatment",
+            "photo.convertNegative",
             "develop.reset",
             "develop.matchExposure",
             "develop.updateProcess",
@@ -320,6 +321,7 @@ const LAYOUT: &[(&str, &[&str])] = &[
             "view.histogram",
             "view.pixelValues",
             "view.vectorscope",
+            "view.waveform",
             "view.navigator",
             "---",
             "view.secondWindow",
@@ -552,7 +554,7 @@ pub fn checked(app: &LightcraftApp, id: &str) -> Option<bool> {
         "view.frameRate" => Some(u.frame_rate),
         "view.histogram" => Some(u.histogram),
         "view.pixelValues" => Some(u.pixel_values),
-        "view.vectorscope" => Some(u.scope == Some(crate::state::Scope::Vectorscope)),
+        c if crate::panels::scopes::command_checked(u, c).is_some() => crate::panels::scopes::command_checked(u, c),
         "view.clipping" => Some(u.show_clipping),
         "view.visualizeHdr" => Some(u.hdr_visualize),
         "view.softProof" => Some(u.soft_proof),
@@ -578,6 +580,7 @@ pub fn checked(app: &LightcraftApp, id: &str) -> Option<bool> {
         "panel.remove" => panel(RightPanel::Remove),
         "panel.masking" => panel(RightPanel::Masking),
         "panel.redeye" => panel(RightPanel::RedEye),
+        "panel.negative" => panel(RightPanel::Negative),
         "panel.versions" => panel(RightPanel::Versions),
         "panel.activity" => panel(RightPanel::Activity),
         "panel.info" => panel(RightPanel::Info),
@@ -996,7 +999,7 @@ pub(crate) fn expanded(app: &LightcraftApp, name: &str) -> Option<Vec<MenuNode>>
                 v.push(item("app.export", json!({"preset": p.name, "background": true}), p.name, None, sel, None));
             }
             v.push(MenuNode::Separator);
-            v.push(item("dialog.export", Value::Null, "Custom…", None, sel, None));
+            v.push(item("dialog.export", Value::Null, "Export Custom…", None, sel, None));
             v
         }
         "Add to Album" => {
@@ -1179,6 +1182,16 @@ pub fn run_item(app: &mut LightcraftApp, id: &str, params: Value) -> Result<Valu
     }
     if id == "photo.delete" && crate::menus::confirm_delete(app) {
         return Ok(Value::Null);
+    }
+    // Empty Recently Deleted always asks: the photos leave the library and their files stay on disk
+    if id == "library.emptyRecentlyDeleted" {
+        let (ids, paths) = lightcraft_engine::cmd::library::recently_deleted_files(&app.session.catalog);
+        if !ids.is_empty() {
+            let ids = ids.into_iter().map(|p| p.0).collect();
+            let library = app.session.library_generation();
+            app.ui.dialog = Some(Dialog::EmptyRecentlyDeleted { ids, files: paths.len(), paths: paths.into(), copy_result: None, library });
+            return Ok(Value::Null);
+        }
     }
     // a Set Color Label item takes the label off the active photo's colour, as its key does (#3081)
     if id == "photo.label"
