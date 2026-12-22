@@ -76,11 +76,11 @@ L0 `geom`, `color`, `raster`, `fetch`, `sysmem`, `wincolor` -> L1 `raw`, `codecs
 - `cargo xtask roots` checks the `#![deny(clippy::unwrap_used, ...)]` and `#![forbid(unsafe_code)]` crate-root attributes; crates use `[lints] workspace = true`.
 
 ### Paths and conventions
-- `unsafe` is allowed only in `crates/sysmem` and `crates/wincolor`.
+- `unsafe` is allowed only in `crates/sysmem`, `crates/wincolor` and `crates/coreml` (`src/macos.rs` only: the objc2 calls into Apple's Core ML framework, the one way to reach the Neural Engine; macOS, safe API, `Error::Unsupported` elsewhere).
 - Attribution file: `assets/ATTRIBUTION.md`; `cargo xtask assets` checks it. Brand files in `docs/brand/` are trademarks under `docs/brand/LICENSE-brand.txt`.
 - Fonts come from storytold/craft-fonts through `CRAFT_FONTS_DIR`; Inter in `assets/fonts/` is the one font kept here. Releases set `CRAFT_FONTS_REQUIRED=1`.
 - Test corpora: `cargo xtask corpus --download` into the gitignored `corpus/`; shared PSDs are in storytold/photocraft-corpus.
 - Contributor credits: `docs/contributors.md`.
 
 ### Running the app
-`cargo run --release -p lightcraft -- --control 7980` starts the app with the control server (`docs/control-protocol.md`); `lightcraft-cli snapshot` renders headless screenshots; `lightcraft-cli mcp` serves MCP (`docs/mcp.md`). Long-running work uses the activity stack (`docs/background-tasks.md`). Status and priorities: `ROADMAP.md`, `docs/gaps.md`, `docs/parity-checklist.md` (tracker maintenance is described there). `plan/` is an optional gitignored notebook.
+`cargo run --release -p lightcraft -- --control 7980` starts the app with the control server (`docs/control-protocol.md`); `lightcraft-cli snapshot` renders headless screenshots; `lightcraft-cli mcp` serves MCP (`docs/mcp.md`). Long-running work uses the activity stack (`docs/background-tasks.md`). Status and priorities: `ROADMAP.md`, `docs/gaps.md`, `docs/parity-checklist.md` (tracker maintenance is described there). Its RFC-0052 headless count is computed: a row is `yes` only when every `cmd:` it cites is an engine command (not `UI_COMMANDS`); other rows may carry `` `headless:no` ``/`` `headless:partial` `` plus a `` `reach:` `` (`window`, `os`, `engine-gap`), never `headless:yes`. `plan/` is an optional gitignored notebook.

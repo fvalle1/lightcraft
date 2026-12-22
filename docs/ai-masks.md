@@ -1,4 +1,4 @@
-# AI masks (Object and Describe)
+# AI masks (Sky, Subject, Background, Object and Describe)
 
 LightCraft selects objects with **SAM 3** (Segment Anything with Concepts, Meta 2025), run in
 pure Rust by `crates/segment` on [candle](https://github.com/huggingface/candle): on the GPU
@@ -8,8 +8,8 @@ decoder, and the rest on the CPU, falling back to the CPU when there is no usabl
 ([Where it runs](#where-it-runs)).
 
 **The model is optional.** It is not part of LightCraft, and nothing requires it: without it,
-Object, Describe and Lens Blur's **Find Subject** offer to download it, every other feature (and
-every existing mask, see below) works, and no render, export or command ever waits for it.
+Object, Describe and Lens Blur's **Find Subject** offer to download it; Sky, Subject and
+Background use the legacy detectors. Every other feature (and every existing mask, see below) works, and no render, export or command ever waits for it.
 
 Lens Blur reuses this same optional SAM 3 model for **Find Subject**; it does not add or download a
 separate model. The automatic subject estimate used before Find Subject finishes (or when **Auto**
@@ -20,6 +20,28 @@ that fallback does not require SAM 3.
 
 In the Masking panel (M):
 
+- **Subject** and **Background**: with SAM 3, select the photo's subject as Lens Blur's **Find
+  Subject** does: the people and animals at the camera's recorded focus point, or at the likeliest
+  subject in the photo (`lens_blur::subject_point`), else the object there. The mask starts as an
+  Object waiting for that selection and becomes a Describe selection of `person, animal` (shown as
+  Subject); the selection is stored with the mask. **Background** is the same selection as one
+  inverted component, so its edge is the subject's. Both also work as Add / Subtract / Intersect
+  components, and `mask.add` reports `{pending, subject: "camera" | "photo"}`. Adding the mask and
+  filling it are two undo steps, as with Find Subject. Without the model they keep the legacy
+  estimate (the photo's person mattes when present, else the saliency heuristic): `mask.add` /
+  `mask.addComponent` report `legacySubject: true`, and the app says so once per session, as for
+  Sky. Saved Subject and Background masks keep their legacy rendering.
+- **Sky**: selects the sky using SAM 3 with the fixed prompt `sky`, including when adding,
+  subtracting or intersecting a component. It uses the same background worker, stored mask,
+  edge controls and detail refinement as Describe. If no sky is found, no mask is created.
+  Without the model (including builds without SAM support), Sky automatically uses the legacy
+  detector: an embedded DNG sky matte when present, otherwise the sky heuristic. It does not
+  open model setup or start a download: `mask.add` / `mask.addComponent` report `legacySky: true`,
+  and in a build with SAM support the app says so in a toast once per session. While the model is
+  downloading, Sky uses the legacy detector without that toast. A configured remote SAM worker takes precedence over
+  that fallback; errors from an installed model or remote worker remain visible.
+  Existing saved Sky shapes keep their original DNG semantic matte / heuristic rendering;
+  create a new Sky mask to replace one with SAM 3.
 - **Object**: click the thing you want; every click refines the selection. ⌥-click (Alt) a part
   to leave it out. Clicks show as green (include) and red (leave out) dots.
 - **Describe**: type what to select — `sky`, `trees`, `the red car` — and press Return. Every
@@ -49,7 +71,7 @@ In the Masking panel (M):
   in the background); the result is kept as a high-resolution patch (at most 4 per selection),
   so small objects get 5–10× finer edges than one pass over the whole photo gives.
 
-The first Object or Describe on a photo analyzes it (the image encoder runs once per photo and
+The first Sky, Object or Describe on a photo analyzes it (the image encoder runs once per photo and
 look: ~3 s on an Apple M4 Pro, plus a one-time ~6 s for compiling GPU kernels and loading the
 model after launch; ~0.6 s on an RTX 5070 under Linux, of which 0.45 s is the image encoder and
 0.12 s the click features, plus ~1–2 s once for loading the model onto the GPU; ~11 s with all of
@@ -65,11 +87,74 @@ The result is stored with the mask: the model's 288 × 288 mask logits over the 
 need the model, so masks survive moving the library to a machine without it, and the web build
 renders them. Editing the photo's look later does not recompute a mask (click again to update).
 
+### Pasting settings with masks
+
+When **Masking** is included in copied settings, **Paste Edit Settings**, **Paste Selected
+Settings** and **Paste Settings from Previous** recompute every Object and Describe component
+on each destination photo, using its pasted look. Local adjustments, component names,
+Add/Subtract/Intersect, inversion, Edge and manual components are preserved. The source photo's
+segmentation and detail patches are not reused. Object masks reuse their normalized include/exclude
+points; check the result if the subject moved far from those points. An Object without include
+points must be selected on the source photo before copying.
+
+Each destination photo is analyzed once per paste, and identical selections are computed once:
+the same description or the same Object points on the same destination and pasted look reuse the
+first result. This covers a mask duplicated and inverted, the same description in several masks,
+and pasting the same masks to a photo again (from the same or another source photo) while the
+pasted look leaves that photo's model input unchanged. A paste that changes the look, a replaced
+file or a different photo computes again. The latest 256 pasted selections are kept until
+LightCraft quits.
+
+The app stays responsive and shows **Recomputing AI masks** in Activity. You can move to another
+photo and paste again before the first paste finishes: each click captures its destination
+photos and copied settings, then runs in order. Waiting operations show **Queued AI mask paste**
+and the first destination's filename in their own cancellable Activity rows. Each click's
+settings are applied together as one undo step only after all its selections succeed; separate
+clicks remain separate undo steps. Cancelling or failing one operation does not discard later ones.
+
+At most 64 operations and 10,000 AI selections can be pending across all pastes. A new paste
+requiring AI-mask recomputation is refused as a whole if any destination already has a pending
+AI-mask paste; wait for that paste to finish, or cancel it in Activity before trying that photo
+again. Pastes excluding Masking still apply immediately. A change to a pending destination
+invalidates its older AI-mask paste. The older paste stays pending until it checks the destination
+before its next job or commit. A new AI-mask paste may still be refused for overlap until then,
+or you can cancel the older paste in Activity.
+
+Cancel, a missing or damaged model, a destination edited while waiting or computing, or an edit
+interaction still open on any destination when computation finishes leaves the entire paste
+unapplied. Finish or cancel the interaction, then paste again; interactions on unrelated photos
+do not block the paste.
+A description with no match produces an empty selection. SAM 3 must already be installed
+(or a remote worker configured); nothing downloads automatically.
+
+Immediate refusals are shown as errors from every paste entry point. Paste Selected Settings
+keeps the chosen groups open on refusal so they can be corrected and retried. A queued paste
+shows progress in Activity. “Settings pasted” appears after a synchronous paste applies settings
+to at least one destination, including destinations that already had those settings.
+
+Builds without the AI model (the web build, the CLI and MCP, where the model can never be
+installed) do not recompute: the same pastes apply every chosen group immediately, and the
+Object and Describe components keep the shapes stored with the copied masks, which render without
+the model. Those shapes were computed on the source photo, so check them on each destination.
+
+Subject, Sky and Background already evaluate on each photo during rendering; their current
+heuristic/model limitations are unchanged. Sync Settings, Auto Sync and presets are not covered
+by this paste-specific recomputation yet.
+
+Control/MCP: `develop.paste` and `develop.pastePrevious` return `{pending: true, changed: 0,
+targets, queued, task}` in the desktop app when inference is pending. `queued` distinguishes a
+waiting operation from one started immediately; `task` is its stable Activity id.
+`activity.list` reports progress (`kind: "segment"`); `activity.cancel` discards the operation
+and removes its row on the next poll, even if the worker has not replied. Inference already
+submitted to the shared worker may finish in the background, but its result is ignored; later
+pastes keep their place and may still wait for that worker. Waiting-mode clients complete the
+computation before returning `{changed}`.
+
 ## Where it runs
 
 | | Image encoder (once per photo) | Click features, clicks, descriptions |
 |---|---|---|
-| macOS | GPU: Metal (candle) | GPU: Metal (candle) |
+| macOS | Neural Engine once set up and checked (below); otherwise GPU: Metal (candle) | GPU: Metal (candle) |
 | Linux, Windows | GPU: wgpu compute on Vulkan / DX12 (`lightcraft-gpu`, module `sam3`) | the two necks and the text detector's DETR encoder and mask decoder on the GPU (wgpu); the click decoder, the text encoder and the DETR decoder on the CPU (candle) |
 | no usable GPU, `LIGHTCRAFT_GPU=0` / `LIGHTCRAFT_GPU_BACKEND=off`, or the GPU failed; outside macOS also GPU rendering off | CPU (candle) | CPU (candle) |
 | **CPU** chosen in Settings (any platform, macOS included) | CPU (candle) | CPU (candle) |
@@ -134,6 +219,45 @@ the GPU where it could be, `encodeMs` the last image encoder run and `analyzeMs`
 analysis before its first click (encoder and click features). The log (info level) has each load
 (`SAM 3 loaded in …: the backbone on the …, the rest on the CPU; the necks, the DETR encoder and the
 mask decoder on the GPU`) and each photo (`SAM 3 analyzed W×H in …: backbone … on the …, click features … on the …`).
+
+## The Neural Engine (Apple silicon)
+
+The image encoder (the 32-layer ViT, once per photo) is the slow step, and the Apple Neural Engine sat idle while
+candle ran it on the GPU: Core ML is the only way to reach it. On Apple silicon LightCraft writes the encoder's
+layers as a Core ML program (`crates/segment/src/coreml_vit.rs` on `lightcraft_coreml::mil`, pure Rust, about 2 s;
+the patch embedding stays on the GPU), has Core ML compile and load it, and uses it when it is better:
+
+- The set-up runs on its own thread when the model loads, and photos are analyzed on the GPU as before meanwhile.
+  The first time, compiling for the Neural Engine takes a minute or two (an activity row, "Preparing AI masks for the
+  Neural Engine", says so); the compiled model (about 850 MB) is kept in `<model folder>/neural-engine/` and loads in
+  about 20 s later.
+- The Neural Engine computes in 16-bit numbers, so it is checked before it is trusted: the first photo analyzed after
+  the set-up goes through both, and it is used from then on only when its features agree with the GPU's (cosine
+  similarity of 0.995 or more; measured 0.9994 to 0.9999) and it is at most 25 % slower (it draws about a third of
+  the energy for a photo). The verdict is kept beside the model (`verdict.json`); delete the folder to check again.
+  A photo it fails on, or answers with numbers that are not finite, is analyzed on the GPU, and after three of them it
+  is left alone.
+- A set-up that closes LightCraft leaves a marker (`setup.marker`, with the version): the same version does not try
+  again, a newer one does. `LIGHTCRAFT_SAM3_NEURAL_ENGINE=0`, `LIGHTCRAFT_GPU=0` and `LIGHTCRAFT_GPU_BACKEND=off`
+  keep it off. The activity row and the status come from `Segmenter::preparing_neural_engine` and
+  `lightcraft_segment::Sam3::neural_engine`.
+
+Measured on an Apple A18 Pro (8 GB, macOS 26.7): the backbone takes 2.4–3.4 s on the Neural Engine (3.7–4.6 s for
+a photo in the app's path, with the embedding and the transfers around it) against 16–24 s on candle's Metal path.
+A loop of an equivalent model converted with coremltools drew about 9 J a photo on the Neural Engine against about
+28 J on the GPU through Core ML (`powermetrics`, 1 s samples). In the app, photo
+to photo (`segment.prepare`, three photos after another, `powermetrics` at 1 s, CPU + GPU + Neural Engine summed over the busy
+seconds, one run each): 9.3–10.3 s and about 57 J a photo with the Neural Engine against 22–25 s and about 116 J on candle alone.
+The model is unloaded after 10 minutes without use, and the next load starts the Neural Engine's set-up again (the
+kept model loads in 20–50 s): photos in that time are analyzed on the GPU as before, and the first set-up took about 3.5 minutes
+with the first photo being analyzed at the same time. Masks
+made from the two backbones agree: on 24 clicks and 8 descriptions over two photos (one with three ibex against lichen
+rock) the mean IoU is 0.998, the lowest 0.988, and the confidence scores match to about 0.01; the one weaker mask was a
+`grass` description scoring 0.56, near the 0.5 cut-off, at 0.945. Clicks and descriptions (the heads) still run on
+candle, and on this 8 GB computer (peak memory about 7.9 GB) they stay slow, about 6 s and 10 s, as before.
+`cargo run --release -p lightcraft-segment --example sam3_bench -- <model dir> <cache dir>` shows the whole sequence
+(photo 1 on candle while it is set up, photo 2 checked, photos 3 on the Neural Engine) and
+`--example sam3_agree` compares the masks of the two backbones on a photo.
 
 ## Remote Metal inference
 
@@ -281,9 +405,10 @@ Therefore:
 
 | Command | Params | |
 |---|---|---|
+| `mask.add` | `{kind: "sky", seg?}` | SAM 3 with the fixed text `sky` when available, stored as a Prompt shape; otherwise legacy Sky detection |
 | `mask.add` | `{kind: "object", points?: [[x,y],…], exclude?: [[x,y],…], seg?}` | an Object mask (empty until clicked) |
 | `mask.add` | `{kind: "prompt", text, seg?}` | a Describe mask |
-| `mask.addComponent` | `{op: add\|subtract\|intersect, kind: "object"\|"prompt", …}` | the same as a component |
+| `mask.addComponent` | `{op: add\|subtract\|intersect, kind: "sky"\|"object"\|"prompt", …}` | the same as a component |
 | `mask.objectPoint` | `{x, y, exclude?: bool, id?}` | one click on the selected mask's Object selection (≤ 64 clicks) |
 | `mask.refineDetail` | `{id?, component?}` | the zoomed-in detail pass → `{started}` |
 | `segment.prepare` | `{}` | load the model and analyze the active photo → `{busy}` |
@@ -308,7 +433,7 @@ installed" that says how to get it.
 
 In the desktop app the commands don't wait for the model: `mask.objectPoint` returns
 `{pending: true}` and the selection is applied when it's computed (one undo step per settled
-selection); `mask.add {kind: "prompt"}` returns `{pending: true}` and the mask appears when
+selection); `mask.add {kind: "prompt"}` (and `kind: "sky"` when SAM 3 is available) returns `{pending: true}` and the mask appears when
 something is found (or a message says nothing was). `lightcraft-cli` and the headless MCP server
 wait and return the result (when built with the `sam` feature; the default CLI has no AI masks).
 
